@@ -54,13 +54,19 @@ export function QuickTargetBar() {
         }
       }}>
       <WorkspaceHeader title="截图后快速切换"><button className="quick-target-close" type="button" aria-label="关闭快速切换" title="关闭；图片仍在剪贴板中" onClick={() => { void window.snipvia.quickTarget.dismiss({ presentationId }); }}><Icon name="close" size={13} /></button></WorkspaceHeader>
-      <p className="quick-target-caption" role="status">{state.busy ? '正在切换…' : state.targets.length < 4 ? '图片已复制' : '图片已复制 · 选择目标'}</p>
-      <div className="quick-target-bar" role="toolbar" aria-label="选择应用或网页">
+      <p className="quick-target-caption" role="status">{state.translating ? '正在打开翻译…' : state.busy ? '正在切换…' : state.targets.length < 4 ? '图片已复制' : '图片已复制 · 选择目标'}</p>
+      <div className="quick-target-bar" role="toolbar" aria-label="截图操作">
         {state.targets.map(target => <button className="quick-target-item" type="button" key={target.id} disabled={state.busy} aria-label={target.detail + '：' + target.label} title={target.detail + ' · ' + target.label}
           onClick={() => { void window.snipvia.quickTarget.activate({ presentationId, targetId: target.id }); }}>
           <span className="quick-target-icon"><QuickTargetIcon target={target} /></span>
           <span className="quick-target-label">{target.label}</span>
         </button>)}
+        {state.canTranslate && <button className="quick-target-item" type="button" disabled={state.busy}
+          aria-label="翻译截图" title="识别并翻译截图中的文字"
+          onClick={() => { void window.snipvia.quickTarget.translate({ presentationId }); }}>
+          <span className="quick-target-icon"><Icon name="translate" size={24} /></span>
+          <span className="quick-target-label">翻译</span>
+        </button>}
       </div>
       {state.notice && <p className="quick-target-notice" role="status">{state.notice}</p>}
       {state.choices && state.choiceTargetId && <div className="quick-target-choices" role="group" aria-label="选择 Chrome 标签">

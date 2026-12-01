@@ -134,3 +134,48 @@ it('quietly closes a successful switch when optional composer focus fails, witho
   const clipboardReads = options.clipboardMatches.mock.calls.length;
   await vi.advanceTimersByTimeAsync(4000); expect(options.clipboardMatches).toHaveBeenCalledTimes(clipboardReads); service.dispose();
 });
+
+it('offers translation without saved targets for images, but not for copied file lists', async () => {
+  const { config, options } = fixture();
+  config.targets = [];
+  options.views = () => [];
+  const translate = vi.fn(async (_marker: string, signal: AbortSignal) => signal.throwIfAborted());
+  const service = new QuickTargetService({ ...options, translate });
+  const area = { x: 0, y: 0, width: 1000, height: 800 };
+
+  service.beginCopy('files');
+  service.copied('files', 'files-marker', area);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(service.current().visible).toBe(false);
+
+  service.beginCapture('image');
+  service.copied('image', 'image-marker', area, true);
+  await vi.advanceTimersByTimeAsync(0);
+  const state = service.current();
+  expect(state).toMatchObject({ visible: true, canTranslate: true, targets: [] });
+  await expect(service.translate(state.presentationId - 1)).rejects.toThrow('过期');
+  await service.translate(state.presentationId);
+  expect(translate).toHaveBeenCalledExactlyOnceWith('image-marker', expect.any(AbortSignal));
+  expect(service.current().visible).toBe(false);
+});
+
+it('cancels image recognition when a new capture starts and does not restore the old toolbar', async () => {
+  const { options } = fixture();
+  let unblock!: () => void;
+  let received!: AbortSignal;
+  const service = new QuickTargetService({ ...options, translate: async (_marker, signal) => {
+    received = signal;
+    await new Promise<void>(resolve => { unblock = resolve; });
+    signal.throwIfAborted();
+  } });
+  service.beginCapture('image');
+  service.copied('image', 'image-marker', { x: 0, y: 0, width: 1000, height: 800 }, true);
+  await vi.advanceTimersByTimeAsync(0);
+  const pending = service.translate(service.current().presentationId);
+  expect(service.current()).toMatchObject({ busy: true, translating: true });
+  service.beginCapture('next');
+  expect(received.aborted).toBe(true);
+  unblock();
+  await expect(pending).rejects.toThrow('取消');
+  expect(service.current().visible).toBe(false);
+});

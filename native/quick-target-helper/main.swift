@@ -30,6 +30,12 @@ func applicationIcon(_ url: URL) throws -> String {
 }
 let args = CommandLine.arguments
 do {
+  if (2...3).contains(args.count), args[1] == "translate-image" {
+    guard let target = ScreenshotTranslationTarget(rawValue: args.count == 3 ? args[2] : "zh-Hans") else { throw TargetError.invalid }
+    if #available(macOS 14.4, *) { try runScreenshotTranslation(target: target) }
+    else { print("unsupported"); exit(1) }
+    exit(0)
+  }
   if args.count == 3, args[1] == "browser-icon", ["chrome", "default", "http"].contains(args[2]) {
     let url = args[2] == "chrome" ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")
       : NSWorkspace.shared.urlForApplication(toOpen: URL(string: args[2] == "http" ? "http://example.invalid/" : "https://example.invalid/")!)

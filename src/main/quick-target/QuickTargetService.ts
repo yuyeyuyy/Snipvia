@@ -20,6 +20,7 @@ export class QuickTargetService {
     present(state: QuickTargetState, area: QuickTargetArea): void;
     update(state: QuickTargetState): void;
     hide(forCapture: boolean): void;
+    translate?(marker: string, signal: AbortSignal): Promise<void>;
     activate(target: QuickTarget, launch: boolean, signal: AbortSignal, presentation: number, choiceId?: string): Promise<QuickTargetActivation | void>;
   }) {}
   current() { return structuredClone(this.state); }
@@ -31,19 +32,22 @@ export class QuickTargetService {
   }
   beginCapture(id: string) { this.latestOutput = id; this.dismiss(true); }
   beginCopy(id: string) { this.latestOutput = id; this.dismiss(); }
-  enabled() { const value = this.options.preferences(); return value.enabled && value.targets.length > 0; }
+  enabled(hasImage = false) {
+    const value = this.options.preferences();
+    return value.enabled && (value.targets.length > 0 || (hasImage && !!this.options.translate));
+  }
   protectsActivation() { return !!this.controller || performance.now() < this.handoffUntil; }
-  copied(id: string, marker: string, area: QuickTargetArea) {
+  copied(id: string, marker: string, area: QuickTargetArea, hasImage = false) {
     // Never return a promise into the successful output job; this UI may fail independently.
     const presentation = this.state.presentationId;
-    setImmediate(() => { void this.offer(id, marker, area, presentation).catch(() => { if (presentation === this.state.presentationId) this.dismiss(); }); });
+    setImmediate(() => { void this.offer(id, marker, area, presentation, hasImage).catch(() => { if (presentation === this.state.presentationId) this.dismiss(); }); });
   }
-  private async offer(id: string, marker: string, area: QuickTargetArea, presentation: number) {
-    if (id !== this.latestOutput || presentation !== this.state.presentationId || !this.enabled() || !this.options.ready()) return;
+  private async offer(id: string, marker: string, area: QuickTargetArea, presentation: number, hasImage: boolean) {
+    if (id !== this.latestOutput || presentation !== this.state.presentationId || !this.enabled(hasImage) || !this.options.ready()) return;
     if (!await this.options.clipboardMatches(marker)) return;
-    if (id !== this.latestOutput || presentation !== this.state.presentationId || !this.enabled() || !this.options.ready()) return;
+    if (id !== this.latestOutput || presentation !== this.state.presentationId || !this.enabled(hasImage) || !this.options.ready()) return;
     this.marker = marker;
-    this.state = { presentationId: presentation + 1, visible: true, busy: false, error: '', targets: this.options.views() };
+    this.state = { presentationId: presentation + 1, visible: true, busy: false, error: '', targets: this.options.views(), canTranslate: hasImage && !!this.options.translate };
     this.remaining = this.options.preferences().durationMs;
     try { this.options.present(this.current(), area); } catch { this.dismiss(); return; }
     this.armTimer(); this.watchClipboard(this.state.presentationId);
@@ -61,19 +65,39 @@ export class QuickTargetService {
     const target = this.options.preferences().targets.find(item => item.id === targetId);
     if (!target) throw new Error('目标已移除');
     if (choiceId && (this.state.choiceTargetId !== targetId || !this.state.choices?.some(choice => choice.id === choiceId))) throw new Error('标签选择已过期，请重新选择目标');
+    const launch = this.options.preferences().launchApplications;
+    return this.runAction(presentation, false, (signal) => this.options.activate(target, launch, signal, presentation, choiceId), targetId, choiceId);
+  }
+  async translate(presentation: number) {
+    this.requireActive(presentation);
+    const translate = this.options.translate;
+    if (!this.state.canTranslate || !translate) throw new Error('当前截图不支持翻译');
+    return this.runAction(presentation, true, (signal, marker) => translate(marker, signal));
+  }
+  private async runAction(presentation: number, translating: boolean, run: (signal: AbortSignal, marker: string) => Promise<QuickTargetActivation | void>, targetId?: string, choiceId?: string) {
+    if (this.state.busy) throw new Error('正在处理，请稍候');
     const controller = new AbortController(); this.controller = controller;
-    const timeout = setTimeout(() => controller.abort(new Error('切换超时，请手动打开目标；截图仍在剪贴板中')), 5000);
-    this.clearTimer(); this.state.busy = true; this.state.error = ''; this.state.notice = '';
+    const timeoutMessage = translating ? '打开截图翻译超时，请重试' : '切换超时，请手动打开目标；截图仍在剪贴板中';
+    const timeout = setTimeout(() => controller.abort(new Error(timeoutMessage)), translating ? 20000 : 5000);
+    this.clearTimer(); this.state.busy = true; this.state.translating = translating; this.state.error = ''; this.state.notice = '';
     if (!choiceId) { this.state.choices = undefined; this.state.choiceTargetId = undefined; }
     this.options.update(this.current());
     try {
-      if (!this.marker || !await this.options.clipboardMatches(this.marker)) { this.dismiss(); throw new Error('剪贴板已变化，请重新截图'); }
+      const marker = this.marker;
+      if (!marker || (!translating && !await this.options.clipboardMatches(marker))) {
+        // A slow check from an older presentation must not dismiss a new one.
+        if (presentation === this.state.presentationId) this.dismiss();
+        throw new Error('剪贴板已变化，请重新截图');
+      }
       controller.signal.throwIfAborted(); this.requireActive(presentation);
-      const result = await this.options.activate(target, this.options.preferences().launchApplications, controller.signal, presentation, choiceId);
+      const result = await run(controller.signal, marker);
       controller.signal.throwIfAborted();
       if (presentation === this.state.presentationId) {
         // Composer focus is optional. A completed switch closes quietly either way.
-        if (!result || result.kind === 'done' || result.kind === 'manual') this.dismiss();
+        if (!result || result.kind === 'done' || result.kind === 'manual') {
+          this.handoffUntil = performance.now() + 500;
+          this.dismiss();
+        }
         else {
           this.state.busy = false;
           this.state.choices = result.choices;
@@ -84,12 +108,14 @@ export class QuickTargetService {
       }
     } catch (error) {
       if (presentation === this.state.presentationId && this.state.visible) {
-        this.state.busy = false; this.state.error = error instanceof Error ? error.message : '切换失败，请手动打开目标';
+        this.state.busy = false; this.state.translating = false;
+        this.state.error = error instanceof Error ? error.message : translating ? '截图翻译失败，请重试' : '切换失败，请手动打开目标';
         this.options.update(this.current()); this.remaining = this.options.preferences().durationMs; if (!this.interacting) this.armTimer();
       }
       throw error;
     } finally {
-      clearTimeout(timeout); this.handoffUntil = performance.now() + 500;
+      clearTimeout(timeout);
+      if (this.controller === controller || presentation === this.state.presentationId) this.handoffUntil = performance.now() + 500;
       if (this.controller === controller) this.controller = null;
     }
   }

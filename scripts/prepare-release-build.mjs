@@ -110,7 +110,7 @@ export function prepareReleaseBuild({ root = defaultRoot, native = false } = {})
     xcode: run(root, '/usr/bin/xcodebuild', ['-version']),
     swift: run(root, '/usr/bin/xcrun', ['swiftc', '--version']) };
   const helper = cachedStep(root, 'native', () => ['native/screen-capture-kit-helper/main.swift', 'native/screen-capture-kit-helper/FrozenFrameCache.swift',
-    'scripts/build-native-helper.sh', 'native/quick-target-helper/main.swift', 'native/quick-target-helper/Browser.swift', 'native/quick-target-helper/Info.plist', 'scripts/build-quick-target-helper.sh', 'scripts/prepare-release-build.mjs'],
+    'scripts/build-native-helper.sh', 'native/quick-target-helper/main.swift', 'native/quick-target-helper/Browser.swift', 'native/quick-target-helper/ScreenshotTranslation.swift', 'native/quick-target-helper/Info.plist', 'scripts/build-quick-target-helper.sh', 'scripts/prepare-release-build.mjs'],
   () => nativeFiles.map(name => `build/native/${name}`), nativeContext, 'pnpm', ['native:build']);
   return { build, native: helper };
 }

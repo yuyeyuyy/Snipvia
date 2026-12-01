@@ -15,14 +15,22 @@ export const quickTargetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ id: quickTargetId, kind: z.literal('application'), label, path: localPath, bundleId: z.string().min(1).max(255) }),
   z.strictObject({ id: quickTargetId, kind: z.literal('website'), label, url: quickTargetUrl, mode: z.enum(['open', 'existing-tab']).optional(), match: z.enum(['origin', 'exact']).optional(), focusInput: z.boolean().optional() })
 ]);
+export const translationLanguageLabels = {
+  'zh-Hans': '简体中文', 'zh-Hant': '繁體中文', en: '英语', ja: '日语', ko: '韩语',
+  fr: '法语', de: '德语', es: '西班牙语', system: '由系统自动选择'
+} as const;
+const translationLanguageSchema = z.enum(Object.keys(translationLanguageLabels) as (keyof typeof translationLanguageLabels)[]);
+export type TranslationLanguage = z.infer<typeof translationLanguageSchema>;
+export const defaultTranslationLanguage: TranslationLanguage = 'zh-Hans';
+
 export const quickTargetPreferencesSchema = z.strictObject({
   schemaVersion: z.literal(1), enabled: z.boolean(), durationMs: z.number().int().min(2000).max(15000),
-  launchApplications: z.boolean(), targets: z.array(quickTargetSchema).max(8)
+  launchApplications: z.boolean(), translationLanguage: translationLanguageSchema.optional(), targets: z.array(quickTargetSchema).max(8)
 }).refine(value => new Set(value.targets.map(target => target.id)).size === value.targets.length, '目标 ID 不能重复');
 export type QuickTarget = z.infer<typeof quickTargetSchema>;
 export type QuickTargetPreferences = z.infer<typeof quickTargetPreferencesSchema>;
 export const defaultQuickTargetPreferences: QuickTargetPreferences = { schemaVersion: 1, enabled: false, durationMs: 4000, launchApplications: false, targets: [] };
-export const quickTargetConfigureSchema = z.strictObject({ enabled: z.boolean(), durationMs: z.number().int().min(2000).max(15000), launchApplications: z.boolean(), order: z.array(quickTargetId).max(8) });
+export const quickTargetConfigureSchema = z.strictObject({ enabled: z.boolean(), durationMs: z.number().int().min(2000).max(15000), launchApplications: z.boolean(), translationLanguage: translationLanguageSchema.optional(), order: z.array(quickTargetId).max(8) });
 export const quickTargetWebsiteSchema = z.strictObject({ label, url: quickTargetUrl });
 export const quickTargetBrowserSchema = z.strictObject({ id: quickTargetId, mode: z.enum(['open', 'existing-tab']), match: z.enum(['origin', 'exact']), focusInput: z.boolean() });
 export const quickTargetPermissionSchema = z.enum(['automation', 'accessibility']);
@@ -34,11 +42,11 @@ export const quickTargetPresentationSchema = z.strictObject({ presentationId: z.
 export const quickTargetActivateSchema = quickTargetPresentationSchema.extend({ targetId: quickTargetId, choiceId: quickTargetId.optional() });
 export const quickTargetInteractionSchema = quickTargetPresentationSchema.extend({ active: z.boolean() });
 export type QuickTargetView = { id: string; kind: QuickTarget['kind']; label: string; detail: string; icon?: string; websiteIcon?: 'chatgpt' | 'deepseek'; browserIcon?: string; browser?: { mode: 'open' | 'existing-tab'; match: 'origin' | 'exact'; focusInput: boolean } };
-export type QuickTargetSettingsState = { enabled: boolean; durationMs: number; launchApplications: boolean; targets: QuickTargetView[]; applicationSupported: boolean; warning: string };
-export type QuickTargetState = { presentationId: number; visible: boolean; busy: boolean; error: string; targets: QuickTargetView[]; notice?: string; choices?: QuickTargetChoice[]; choiceTargetId?: string };
+export type QuickTargetSettingsState = { enabled: boolean; durationMs: number; launchApplications: boolean; targets: QuickTargetView[]; applicationSupported: boolean; automaticTranslation: boolean; translationLanguage: TranslationLanguage; warning: string };
+export type QuickTargetState = { presentationId: number; visible: boolean; busy: boolean; error: string; targets: QuickTargetView[]; canTranslate?: boolean; translating?: boolean; notice?: string; choices?: QuickTargetChoice[]; choiceTargetId?: string };
 export type QuickTargetArea = { x: number; y: number; width: number; height: number };
 export function quickTargetBounds(area: QuickTargetArea, count: number) {
-  const width = Math.max(1, Math.min(area.width, Math.max(200, Math.min(8, Math.max(1, count)) * 74 + 40)));
+  const width = Math.max(1, Math.min(area.width, Math.max(200, Math.min(9, Math.max(1, count)) * 74 + 40)));
   const columns = Math.max(1, Math.floor((width - 40) / 74));
   const height = Math.max(1, Math.min(area.height, 68 + Math.ceil(Math.max(1, count) / columns) * 74));
   return { x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + Math.min(12, Math.max(0, area.height - height))), width, height };
@@ -57,6 +65,7 @@ export type QuickTargetAPI = {
   remove(id: string): Promise<Result<QuickTargetSettingsState>>;
   current(): Promise<Result<QuickTargetState>>;
   activate(value: z.infer<typeof quickTargetActivateSchema>): Promise<Result<void>>;
+  translate(value: z.infer<typeof quickTargetPresentationSchema>): Promise<Result<void>>;
   rendered(value: z.infer<typeof quickTargetPresentationSchema>): Promise<Result<boolean>>;
   interaction(value: z.infer<typeof quickTargetInteractionSchema>): Promise<Result<void>>;
   dismiss(value: z.infer<typeof quickTargetPresentationSchema>): Promise<Result<void>>;

@@ -33,7 +33,7 @@ test('a non-activating Quick bar preserves the previous app and never opens Sett
       expect((await main.evaluate(() => window.snipvia.capture.start('quick'))).ok).toBe(true);
       await expect(overlay.locator('.screen-frame')).toBeVisible();
       await overlay.mouse.move(80, 80); await overlay.mouse.down(); await overlay.mouse.move(240, 200); await overlay.mouse.up();
-      await expect(bar.locator('.quick-target-item')).toHaveCount(1);
+      await expect(bar.getByRole('button', { name: /打开网页.*Synthetic/ })).toHaveCount(1);
       await expect.poll(() => peer.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused())).toBe(true);
       expect(await mainNative.evaluate(window => window.isVisible())).toBe(false);
       if (keyboard) {

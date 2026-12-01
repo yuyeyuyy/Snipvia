@@ -19,7 +19,9 @@ export class QuickTargetPreferencesStore {
     const request = quickTargetConfigureSchema.parse(input);
     const byId = new Map(this.value.targets.map(target => [target.id, target]));
     if (request.order.length !== byId.size || new Set(request.order).size !== byId.size || request.order.some(id => !byId.has(id))) throw new Error('目标列表已变化，请刷新后重试');
-    return this.save({ ...this.value, enabled: request.enabled, durationMs: request.durationMs, launchApplications: request.launchApplications, targets: request.order.map(id => byId.get(id)!) });
+    return this.save({ ...this.value, enabled: request.enabled, durationMs: request.durationMs, launchApplications: request.launchApplications,
+      ...(request.translationLanguage !== undefined ? { translationLanguage: request.translationLanguage } : {}),
+      targets: request.order.map(id => byId.get(id)!) });
   }
   add(target: QuickTarget) {
     if (this.value.targets.some(item => item.kind === target.kind && (item.kind === 'application' && target.kind === 'application' ? item.path === target.path : item.kind === 'website' && target.kind === 'website' && item.url === target.url))) throw new Error('这个目标已添加');

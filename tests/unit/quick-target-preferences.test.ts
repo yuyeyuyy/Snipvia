@@ -60,3 +60,21 @@ it('loads legacy websites without rewriting bytes and persists opt-in browser se
   expect(() => store.configureBrowser({ id: randomUUID(), mode: 'open', match: 'exact', focusInput: false })).toThrow('移除');
   expect(() => store.configureBrowser({ id, mode: 'existing-tab', match: 'origin', focusInput: true, url: 'https://evil.test' })).toThrow();
 }));
+
+it('saves the translation language as an optional preference and retains it on unrelated edits', () => fixture((store, file) => {
+  const existing = JSON.stringify({ schemaVersion: 1, enabled: true, durationMs: 4000, launchApplications: false, targets: [] });
+  writeFileSync(file, existing);
+  store.load();
+  expect(readFileSync(file, 'utf8')).toBe(existing);
+  expect(store.current().translationLanguage).toBeUndefined();
+
+  const request = { enabled: true, durationMs: 4000, launchApplications: false, order: [] };
+  store.configure({ ...request, translationLanguage: 'system' });
+  store.configure({ ...request, durationMs: 6000 });
+  const restored = new QuickTargetPreferencesStore(file);
+  restored.load();
+  expect(restored.current()).toMatchObject({ translationLanguage: 'system', durationMs: 6000 });
+  const bytes = readFileSync(file, 'utf8');
+  expect(() => store.configure({ ...request, translationLanguage: 'unknown' })).toThrow();
+  expect(readFileSync(file, 'utf8')).toBe(bytes);
+}));

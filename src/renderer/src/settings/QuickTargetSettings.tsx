@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { QuickTargetSettingsState, QuickTargetPermissions, QuickTargetView } from '../../../shared/quick-target';
+import { translationLanguageLabels, type QuickTargetSettingsState, type QuickTargetPermissions, type QuickTargetView, type TranslationLanguage } from '../../../shared/quick-target';
 import type { Result } from '../../../shared/contracts';
 import { Button } from '../components/ui/Button';
 import { QuickTargetIcon } from '../components/QuickTargetIcon';
@@ -23,7 +23,7 @@ export function QuickTargetSettings() {
     catch { setError('设置未保存，请重试'); return false; }
     finally { setBusy(false); }
   }
-  function configure(patch: Partial<Pick<QuickTargetSettingsState, 'enabled' | 'durationMs' | 'launchApplications'>>, order = state?.targets.map(target => target.id) ?? []) {
+  function configure(patch: Partial<Pick<QuickTargetSettingsState, 'enabled' | 'durationMs' | 'launchApplications' | 'translationLanguage'>>, order = state?.targets.map(target => target.id) ?? []) {
     if (!state) return;
     void update(() => window.snipvia.quickTarget.configure({ enabled: state.enabled, durationMs: state.durationMs, launchApplications: state.launchApplications, ...patch, order }));
   }
@@ -57,6 +57,13 @@ export function QuickTargetSettings() {
       <div className="preference-row"><div className="preference-copy"><strong>显示快速切换条</strong><span>快速截图或收纳区复制成功后，在屏幕顶部显示你选择的应用和网页；不会自动粘贴或发送</span></div><label className="config-checkbox"><input type="checkbox" aria-label="显示快速切换条" checked={state.enabled} disabled={busy || !!state.warning} onChange={event => configure({ enabled: event.target.checked })} /><span /></label></div>
       <div className="preference-row"><div className="preference-copy"><strong>显示时间</strong><span>鼠标悬停或键盘操作时暂停倒计时</span></div><select aria-label="快速切换显示时间" value={state.durationMs} disabled={busy} onChange={event => configure({ durationMs: Number(event.target.value) })}>{[2000, 4000, 6000, 10000, 15000].map(value => <option key={value} value={value}>{value / 1000} 秒</option>)}</select></div>
       <div className="preference-row"><div className="preference-copy"><strong>允许启动未运行的应用</strong><span>关闭时只切换已运行的应用；已有标签模式不会启动 Chrome 或新建标签</span></div><label className="config-checkbox"><input type="checkbox" aria-label="允许启动未运行的应用" checked={state.launchApplications} disabled={busy} onChange={event => configure({ launchApplications: event.target.checked })} /><span /></label></div>
+      {state.automaticTranslation && <div className="preference-row">
+        <div className="preference-copy"><strong>截图翻译目标语言</strong><span>点击翻译后自动识别原文语言，直接按此设置显示译文</span></div>
+        <select aria-label="截图翻译目标语言" value={state.translationLanguage} disabled={busy || !!state.warning}
+          onChange={event => configure({ translationLanguage: event.target.value as TranslationLanguage })}>
+          {Object.entries(translationLanguageLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+        </select>
+      </div>}
       </div><h3 className="preference-subheading">常用目标</h3><div className="preference-card"><div className="preference-row"><div className="preference-copy"><strong>应用与网页</strong><span>最多 8 个，按这里的顺序显示。网页可选择打开网址，或复用 Chrome 普通标签</span></div><div className="settings-row-actions"><Button disabled={busy || state.targets.length >= 8 || !state.applicationSupported} onClick={() => { void update(() => window.snipvia.quickTarget.addApplication()); }}>添加应用…</Button><Button disabled={busy || state.targets.length >= 8} onClick={() => setAddingWebsite(value => !value)}>添加网页</Button></div></div>
       {!state.applicationSupported && <p className="quick-target-setting-note">{window.snipvia.platform === 'darwin' ? '应用切换组件尚未就绪，请重新启动或更新 Snipvia。' : '此阶段的本地应用切换仅支持 macOS；网页目标可继续使用。'}</p>}
       {state.targets.map((target, index) => <div className="quick-target-setting-group" key={target.id}><div className="preference-row quick-target-setting-row">
@@ -71,7 +78,7 @@ export function QuickTargetSettings() {
     </>}
         </div>}
       </div>)}
-      {state.targets.length === 0 && <p className="quick-target-setting-note">添加目标后，开启上方开关。未配置时保持原来的直接复制行为。</p>}
+      {state.targets.length === 0 && <p className="quick-target-setting-note">开启快速切换后可使用常用目标。macOS 14.4 及以上也可直接使用截图翻译。</p>}
       {addingWebsite && <form className="quick-target-website-form" onSubmit={event => { event.preventDefault(); void update(() => window.snipvia.quickTarget.addWebsite({ label, url })).then(saved => { if (saved) { setAddingWebsite(false); setLabel(''); setUrl(''); } }); }}>
         <label>名称<input aria-label="网页目标名称" value={label} maxLength={40} required placeholder="例如 ChatGPT" onChange={event => setLabel(event.target.value)} /></label>
         <label>网址<input aria-label="网页目标网址" value={url} maxLength={2048} type="url" required placeholder="https://…" onChange={event => setUrl(event.target.value)} /></label>

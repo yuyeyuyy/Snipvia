@@ -8,9 +8,10 @@ test('Quick output drives the configured target bar without stale UI, implicit n
   const root = resolve('.'), directory = await mkdtemp(join(tmpdir(), 'snipvia-target-ui-'));
   const mainPath = join(root, 'out/main/index.js'), source = (await readFile(mainPath, 'utf8')).replace('show: !launchedAtLogin()', 'show: false');
   const instrument = [
-    "const probe={commits:0,visits:0,hold:false,fail:false,items:[],marker:false,chromeMode:'ambiguous',selections:0,lastBrowserPid:0,permissionRequests:0};",
+    "const probe={commits:0,visits:0,hold:false,fail:false,items:[],marker:false,chromeMode:'ambiguous',selections:0,lastBrowserPid:0,permissionRequests:0,translations:0,translationLanguage:''};",
     "const fixturePng=require('electron').nativeImage.createFromBitmap(Buffer.alloc(160*100*4,255),{width:160,height:100}).toPNG();",
     "require('electron').clipboard.write=async items=>{if(probe.fail)throw Error('Synthetic clipboard failure');probe.items=items;probe.commits++;probe.marker=items[0].types.includes('web application/x.snipvia.quick-target');};",
+    "ScreenshotTranslation.prototype.supported=()=>true; ScreenshotTranslation.prototype.automaticSupported=()=>true; ScreenshotTranslation.prototype.show=async (marker,target)=>{const item=await markedQuickTargetItem(marker); const image=await item?.getType('image/png'); if(!(image instanceof Blob)||!Buffer.from(await image.arrayBuffer()).equals(fixturePng))throw Error('Translation received a different image');probe.translations++;probe.translationLanguage=target;};",
     "require('electron').clipboard.read=async()=>probe.items;require('electron').shell.openExternal=async()=>{probe.visits++;};",
     "globalThis.quickTargetHarness={probe,ready:()=>quickTargetWindow?.isReady()??false,state:()=>quickTargetService.current(),queue:()=>outputQueue.state(),",
     "noNetwork(){websiteIcons.configure=()=>{};websiteIcons.current=()=>undefined;quickTargetRegistry.platform.browserIcon=async mode=>mode==='chrome'?'data:image/png;base64,'+fixturePng.toString('base64'):undefined;},",
@@ -39,7 +40,7 @@ test('Quick output drives the configured target bar without stale UI, implicit n
     'require(' + JSON.stringify(mainPath) + ');'
   ].join('\n'));
   const app = await electron.launch({ args: [bootstrap, '--user-data-dir=' + join(directory, 'data')], env: { ...process.env, ELECTRON_RENDERER_URL: '', SNIPVIA_CAPTURE_BACKEND: 'electron', SNIPVIA_CAPTURE_WARMUP: '0' } });
-  type Harness = { probe: { commits: number; visits: number; hold: boolean; fail: boolean; items: { types: string[] }[]; marker: boolean; chromeMode: string; selections: number; lastBrowserPid: number; permissionRequests: number }; noNetwork(): void; websiteArtwork(): Promise<void>; icons(): Promise<unknown>; chrome(): void; ready(): boolean; state(): { visible: boolean; presentationId: number }; queue(): { pending: number; failed: number }; submit(mode?: string): Promise<{ ok: boolean }>; invalidate(): void; retry(): void; collect(): Promise<{ ids: string[]; revision: number }> };
+  type Harness = { probe: { commits: number; visits: number; hold: boolean; fail: boolean; items: { types: string[] }[]; marker: boolean; chromeMode: string; selections: number; lastBrowserPid: number; permissionRequests: number; translations: number; translationLanguage: string }; noNetwork(): void; websiteArtwork(): Promise<void>; icons(): Promise<unknown>; chrome(): void; ready(): boolean; state(): { visible: boolean; presentationId: number }; queue(): { pending: number; failed: number }; submit(mode?: string): Promise<{ ok: boolean }>; invalidate(): void; retry(): void; collect(): Promise<{ ids: string[]; revision: number }> };
   const evaluate = <T>(fn: (h: Harness) => T) => app.evaluate((_electron, code) => {
     const h = (globalThis as typeof globalThis & { quickTargetHarness: Harness }).quickTargetHarness;
     return (0, eval)('(' + code + ')')(h);
@@ -62,7 +63,7 @@ test('Quick output drives the configured target bar without stale UI, implicit n
     await expect.poll(() => evaluate(h => h.ready())).toBe(true);
     const bar = app.windows().find(page => page.url().endsWith('#quick-target'))!;
     expect((await evaluate(h => h.submit())).ok).toBe(true);
-    await expect(bar.locator('.quick-target-item')).toHaveCount(2);
+    await expect(bar.locator('.quick-target-item:not([aria-label="翻译截图"])')).toHaveCount(2);
     await expect(main.locator('.quick-target-setting-identity .quick-target-artwork > svg path')).toHaveCount(2);
     await expect(bar.locator('.quick-target-artwork > svg path')).toHaveCount(2);
     await expect(bar.locator('.quick-target-browser-badge')).toHaveCount(2);
@@ -107,7 +108,7 @@ test('Quick output drives the configured target bar without stale UI, implicit n
     await main.getByRole('checkbox', { name: 'ChatGPT 聚焦消息输入框' }).click();
     await expect(main.getByRole('checkbox', { name: 'ChatGPT 聚焦消息输入框' })).toBeChecked();
     expect((await evaluate(h => h.submit())).ok).toBe(true);
-    await expect(bar.locator('.quick-target-item')).toHaveCount(2);
+    await expect(bar.locator('.quick-target-item:not([aria-label="翻译截图"])')).toHaveCount(2);
     await bar.locator('.quick-target-item').filter({ hasText: 'ChatGPT' }).click();
     await expect(bar.getByRole('group', { name: '选择 Chrome 标签' }).getByRole('button')).toHaveCount(2);
     const chromeState = await bar.evaluate(() => window.snipvia.quickTarget.current());
@@ -126,14 +127,14 @@ test('Quick output drives the configured target bar without stale UI, implicit n
     await expect.poll(() => evaluate(h => h.state().visible)).toBe(false);
     expect(await evaluate(h => h.probe.visits)).toBe(1);
     await evaluate(h => { h.probe.chromeMode = 'manual'; });
-    await evaluate(h => h.submit()); await expect(bar.locator('.quick-target-item')).toHaveCount(2);
+    await evaluate(h => h.submit()); await expect(bar.locator('.quick-target-item:not([aria-label="翻译截图"])')).toHaveCount(2);
     await bar.locator('.quick-target-item').filter({ hasText: 'ChatGPT' }).click();
     await bar.getByRole('button', { name: /Synthetic conversation A/ }).click();
     await expect.poll(() => evaluate(h => h.state().visible)).toBe(false);
     await expect(bar.locator('.quick-target-notice')).toHaveCount(0);
     expect(await evaluate(h => h.probe.marker)).toBe(true);
     await evaluate(h => { h.probe.chromeMode = 'denied'; });
-    await evaluate(h => h.submit()); await expect(bar.locator('.quick-target-item')).toHaveCount(2);
+    await evaluate(h => h.submit()); await expect(bar.locator('.quick-target-item:not([aria-label="翻译截图"])')).toHaveCount(2);
     await bar.locator('.quick-target-item').filter({ hasText: 'ChatGPT' }).click();
     await expect(bar.getByRole('alert')).toContainText('授权控制 Chrome');
     await evaluate(h => { h.probe.chromeMode = 'ambiguous'; });
@@ -191,10 +192,11 @@ test('Quick output drives the configured target bar without stale UI, implicit n
     await expect.poll(() => app.windows().some(page => page.url().endsWith('#shelf'))).toBe(true);
     const shelf = app.windows().find(page => page.url().endsWith('#shelf'))!;
     await expect(shelf.locator('.shelf.expanded .shelf-preview img')).toHaveCount(3);
-    const copied = async () => {
+    const copied = async (canTranslate: boolean) => {
       await expect.poll(() => evaluate(h => h.state().visible)).toBe(true);
       expect(await evaluate(h => h.probe.marker)).toBe(true);
-      await expect(artworkBar.locator('.quick-target-item')).toHaveCount(4);
+      await expect(artworkBar.locator('.quick-target-item:not([aria-label="翻译截图"])')).toHaveCount(4);
+      await expect(artworkBar.getByRole('button', { name: '翻译截图' })).toHaveCount(canTranslate ? 1 : 0);
       const popupDisplay = await app.evaluate(({ BrowserWindow, screen }) => {
         const windows = BrowserWindow.getAllWindows();
         const shelf = windows.find(w => w.webContents.getURL().endsWith('#shelf'))!;
@@ -208,19 +210,38 @@ test('Quick output drives the configured target bar without stale UI, implicit n
       await expect.poll(() => evaluate(h => h.state().visible)).toBe(false);
     };
     expect((await shelf.evaluate(id => window.snipvia.collection.copy(id), collection.ids[0])).ok).toBe(true);
-    await copied();
+    await copied(true);
     expect(await evaluate(h => h.probe.items.map(item => item.types))).toEqual([['image/png', 'web application/x.snipvia.quick-target']]);
     const merge = shelf.getByRole('button', { name: '合并复制', exact: true });
     await merge.evaluate(button => (button as HTMLButtonElement).click());
-    await expect(merge).toHaveAttribute('data-action-state', 'success'); await copied();
+    await expect(merge).toHaveAttribute('data-action-state', 'success'); await copied(true);
     expect(await evaluate(h => h.probe.items.map(item => item.types))).toEqual([['image/png', 'web application/x.snipvia.quick-target']]);
     expect((await shelf.evaluate(revision => window.snipvia.collection.copyAll({ revision }), collection.revision)).ok).toBe(true);
-    await copied();
+    await copied(false);
     expect(await evaluate(h => h.probe.items.map(item => item.types))).toEqual([['text/uri-list', 'web application/x.snipvia.quick-target']]);
     expect(await app.evaluate(async ({ clipboard }) => {
       const items = await clipboard.read(); const fileList = await items[0].getType('text/uri-list');
       return fileList instanceof Blob ? (await fileList.text()).split('\r\n').length : 0;
     })).toBe(3);
+    const language = main.getByRole('combobox', { name: '截图翻译目标语言' });
+    await expect(language).toHaveValue('zh-Hans');
+    await language.selectOption('ja');
+    await expect.poll(async () => {
+      const result = await main.evaluate(() => window.snipvia.quickTarget.settings());
+      return result.ok && result.value.translationLanguage;
+    }).toBe('ja');
+    expect((await evaluate(h => h.submit())).ok).toBe(true);
+    const translate = artworkBar.getByRole('button', { name: '翻译截图' });
+    await expect(translate).toBeEnabled();
+    const translationState = await evaluate(h => h.state());
+    expect((await main.evaluate(presentationId => window.snipvia.quickTarget.translate({ presentationId }), translationState.presentationId)).ok).toBe(false);
+    expect((await artworkBar.evaluate(presentationId => window.snipvia.quickTarget.translate({ presentationId }), translationState.presentationId - 1)).ok).toBe(false);
+    await translate.click();
+    await expect.poll(() => evaluate(h => h.probe.translations)).toBe(1);
+    expect(await evaluate(h => h.probe.translationLanguage)).toBe('ja');
+    await expect.poll(() => evaluate(h => h.state().visible)).toBe(false);
+    expect(await evaluate(h => h.probe.items.map(item => item.types))).toEqual([['image/png', 'web application/x.snipvia.quick-target']]);
+
     await evaluate(h => { h.probe.fail = true; });
     for (const request of ['single', 'all'] as const) {
       const result = await shelf.evaluate(({ request, collection }) => request === 'single' ? window.snipvia.collection.copy(collection.ids[0]) : window.snipvia.collection.copyAll({ revision: collection.revision }), { request, collection });

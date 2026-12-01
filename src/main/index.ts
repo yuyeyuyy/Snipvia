@@ -21,6 +21,7 @@ import { ScreenshotDragFiles } from './storage/ScreenshotDragFiles';
 import { shelfResizeSchema, shelfPreferencesSchema } from '../shared/shelf-preferences';
 import { ShelfWindow } from './windows/ShelfWindow';
 import { QuickTargetWindow } from './windows/QuickTargetWindow';
+import { ScreenshotTranslation } from './quick-target/ScreenshotTranslation';
 import { QuickTargetService } from './quick-target/QuickTargetService';
 import { ChromeTargetService } from './quick-target/ChromeTargetService';
 import { QuickTargetPlatform } from './quick-target/QuickTargetPlatform';
@@ -30,7 +31,7 @@ import { fetchWebsiteIcon } from './quick-target/WebsiteIconFetch';
 import { faviconImage } from './quick-target/FaviconImage';
 import { QuickTargetPreferencesStore } from './storage/QuickTargetPreferencesStore';
 import { clipboardMatchesQuickTarget, quickTargetClipboardMetadata } from './quick-target/clipboard-marker';
-import { quickTargetId, quickTargetConfigureSchema, quickTargetPermissionSchema, quickTargetRenameSchema, quickTargetActivateSchema, quickTargetPresentationSchema, quickTargetInteractionSchema, type QuickTargetView } from '../shared/quick-target';
+import { defaultTranslationLanguage, quickTargetId, quickTargetConfigureSchema, quickTargetPermissionSchema, quickTargetRenameSchema, quickTargetActivateSchema, quickTargetPresentationSchema, quickTargetInteractionSchema, type QuickTargetView } from '../shared/quick-target';
 import { collectionOutputSchema, mergeOptionsSchema, mergeLayout, orderedOutputIds } from '../shared/collection-output';
 import { exportCollectionPng } from './storage/CollectionExporter';
 import { copyCollectionImages } from './storage/CollectionClipboard';
@@ -69,6 +70,7 @@ let captureOverlayWindow: CaptureOverlayWindow | null = null;
 let shelfWindow: ShelfWindow | null = null;
 let quickTargetWindow: QuickTargetWindow | null = null;
 let quickTargetService: QuickTargetService | null = null;
+let screenshotTranslation: ScreenshotTranslation | null = null;
 let quickTargetRegistry: QuickTargetRegistry;
 let websiteIcons: WebsiteIconCache;
 let quickTargetViews: QuickTargetView[] = [];
@@ -195,11 +197,11 @@ function enqueueOutput(value: RoutedImage, session: CaptureSession) {
       signal.throwIfAborted();
       if (session.mode === 'quick') {
         screenshotPerformance.mark(session.id, 'clipboard_write_start');
-        const marker = quickTargetService?.enabled() ? randomUUID() : undefined;
+        const marker = quickTargetService?.enabled(true) ? randomUUID() : undefined;
         await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }),
           ...quickTargetClipboardMetadata(marker) })]);
         screenshotPerformance.mark(session.id, 'clipboard_committed');
-        if (marker) quickTargetService?.copied(session.id, marker, display.workArea);
+        if (marker) quickTargetService?.copied(session.id, marker, display.workArea, true);
       } else {
         const item = screenshots.create(png, { width: rect.width, height: rect.height, mimeType: 'image/png' });
         try { collection.append(item.id); } catch (error) { screenshots.release(item.id); throw error; }
@@ -222,15 +224,15 @@ async function copyScreenshot(id: string, marker?: string) {
   const { bytes, item } = screenshots.image(id);
   await clipboard.write([new ClipboardItem({ [item.mimeType]: new Blob([new Uint8Array(bytes)], { type: item.mimeType }), ...quickTargetClipboardMetadata(marker) })]);
 }
-async function copyShelfOutput(write: (marker?: string) => Promise<void>) {
+async function copyShelfOutput(write: (marker?: string) => Promise<void>, hasImage: boolean) {
   const service = quickTargetService, id = randomUUID();
   service?.beginCopy(id);
-  const marker = service?.enabled() ? randomUUID() : undefined;
+  const marker = service?.enabled(hasImage) ? randomUUID() : undefined;
   const bounds = shelfWindow?.peekWindow()?.getBounds();
   const area = (bounds ? screen.getDisplayMatching(bounds) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())).workArea;
   await write(marker);
   // Optional UI never joins the clipboard transaction or prepares a window here.
-  if (marker) service?.copied(id, marker, area);
+  if (marker) service?.copied(id, marker, area, hasImage);
 }
 function closePinnedFlow(sessionId?: string) {
   const ids = sessionId ? [sessionId] : [...localPins.keys()];
@@ -577,6 +579,7 @@ async function startCapture(trigger: CaptureTrigger = 'main', mode: CaptureMode 
     screenshotPerformance.mark(activeCapturePerformanceSessionId, 'capture_cancelled', 'main', { reason: 'superseded' });
     cleanupOverlay();
   }
+  screenshotTranslation?.close();
   quickTargetService?.beginCapture(performanceSessionId);
   screenshotToAllWindow?.suspend();
   const shelfTiming = shelfWindow?.suspend();
@@ -788,7 +791,7 @@ async function refreshQuickTargets() {
     const needsChrome = state.enabled && quickTargetRegistry.store.current().targets.some(target => target.kind === 'website' && target.mode === 'existing-tab');
     if (needsChrome) void quickTargetRegistry.platform.prepareBrowser().catch(() => {});
     else quickTargetRegistry.platform.disposeBrowser();
-    if (state.enabled && state.targets.length && !quitting) void quickTargetWindow?.prepare();
+    if (quickTargetService?.enabled(true) && !quitting) void quickTargetWindow?.prepare();
     else quickTargetWindow?.destroy();
   }
   return state;
@@ -832,6 +835,7 @@ function setupIPC() {
   handle('quick-target:remove', 'main', async value => { quickTargetRegistry.store.remove(quickTargetId.parse(value)); return refreshQuickTargets(); });
   handle('quick-target:current', 'quick-target', () => quickTargetService!.current());
   handle('quick-target:activate', 'quick-target', value => { const request = quickTargetActivateSchema.parse(value); return quickTargetService!.activate(request.presentationId, request.targetId, request.choiceId); });
+  handle('quick-target:translate', 'quick-target', value => quickTargetService!.translate(quickTargetPresentationSchema.parse(value).presentationId));
   handle('quick-target:rendered', 'quick-target', value => { const request = quickTargetPresentationSchema.parse(value); return quickTargetService!.current().visible && quickTargetService!.current().presentationId === request.presentationId && quickTargetWindow!.rendered(request.presentationId); });
   handle('quick-target:interaction', 'quick-target', value => { const request = quickTargetInteractionSchema.parse(value); quickTargetService!.interaction(request.presentationId, request.active); });
   handle('quick-target:dismiss', 'quick-target', value => { const request = quickTargetPresentationSchema.parse(value); quickTargetService!.dismissPresentation(request.presentationId); });
@@ -868,7 +872,7 @@ function setupIPC() {
     const { revision } = z.strictObject({ revision: z.number().int().nonnegative() }).parse(value);
     const snapshot = collection.snapshot();
     if (revision !== snapshot.revision) throw new Error('收纳区已变化，请重试复制');
-    await copyShelfOutput(marker => copyCollectionImages(screenshots, snapshot.items.map(item => item.id), join(app.getPath('userData'), 'clipboard-files'), marker));
+    await copyShelfOutput(marker => copyCollectionImages(screenshots, snapshot.items.map(item => item.id), join(app.getPath('userData'), 'clipboard-files'), marker), false);
   });
   handle('collection:copy-merged', 'shelf', async value => {
     const request = z.strictObject({ ids: z.array(z.string().uuid()).min(1).max(32), revision: z.number().int().nonnegative(), options: mergeOptionsSchema,
@@ -878,7 +882,7 @@ function setupIPC() {
     validateEditorPng(request.png, layout);
     const image = nativeImage.createFromBuffer(Buffer.from(request.png));
     if (image.isEmpty() || image.getSize().width !== layout.width || image.getSize().height !== layout.height) throw new Error('合并图片无效');
-    await copyShelfOutput(marker => clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(request.png)], { type: 'image/png' }), ...quickTargetClipboardMetadata(marker) })]));
+    await copyShelfOutput(marker => clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(request.png)], { type: 'image/png' }), ...quickTargetClipboardMetadata(marker) })]), true);
   });
   handle('collection:export', 'shelf', async value => {
     const request = selectedCollection(value);
@@ -904,7 +908,7 @@ function setupIPC() {
     shelfWindow?.recordInteraction(id); shelfWindow?.publish(); return shelfWindow!.current();
   });
   handle('collection:clear', ['main', 'shelf'], value => { z.undefined().parse(value); return confirmClearCollection(); });
-  handle('collection:copy', 'shelf', async value => { const id = z.string().uuid().parse(value); collection.getItem(id); await copyShelfOutput(marker => copyScreenshot(id, marker)); });
+  handle('collection:copy', 'shelf', async value => { const id = z.string().uuid().parse(value); collection.getItem(id); await copyShelfOutput(marker => copyScreenshot(id, marker), true); });
   handle('collection:start-drag', 'shelf', (value, event) => {
     const { id, revision } = z.strictObject({ id: z.string().uuid(), revision: z.number().int().nonnegative() }).parse(value);
     const state = shelfWindow!.current();
@@ -1223,7 +1227,10 @@ else {
     try { shelfPreferences.load(); } catch { startupError += '收纳区尺寸配置损坏，原文件已保留，使用默认尺寸。'; }
     const quickTargetStore = new QuickTargetPreferencesStore(join(app.getPath('userData'), 'quick-target-preferences.json'));
     try { quickTargetStore.load(); } catch { /* Preserve damaged config; the independent feature stays disabled. */ }
-    const quickTargetPlatform = new QuickTargetPlatform(app.isPackaged ? join(process.resourcesPath, 'native', 'snipvia-quick-target-helper') : join(app.getAppPath(), 'build/native/snipvia-quick-target-helper'), process.platform,
+    const quickTargetHelper = app.isPackaged ? join(process.resourcesPath, 'native', 'snipvia-quick-target-helper') : join(app.getAppPath(), 'build/native/snipvia-quick-target-helper');
+    const translation = new ScreenshotTranslation(quickTargetHelper, process.platform, process.getSystemVersion());
+    screenshotTranslation = translation;
+    const quickTargetPlatform = new QuickTargetPlatform(quickTargetHelper, process.platform,
       developmentSession && existsSync(join(app.getAppPath(), '.dev-runtime/quick-target-timing.enabled'))
         ? value => { if (['permissions', 'browser-list', 'browser-select', 'browser-resolve'].includes(value.operation)) console.info('[QuickTargetTiming]', JSON.stringify(value)); } : undefined);
     app.once('before-quit', () => quickTargetPlatform.disposeBrowser());
@@ -1244,7 +1251,7 @@ else {
       website: url => websiteIcons.current(url),
       browser: async mode => process.platform === 'darwin' ? quickTargetPlatform.browserIcon(mode)
         : mode !== 'chrome' ? (await app.getApplicationInfoForProtocol(mode === 'http' ? 'http://example.invalid/' : 'https://example.invalid/')).icon.resize({ width: 68, height: 68 }).toDataURL() : undefined
-    });
+    }, translation.automaticSupported());
     appearance.start();
     writePackagedTestResult({ stage: 'storage-loaded' });
     startupPerformanceSessionId = screenshotPerformance.startSession({
@@ -1284,6 +1291,7 @@ else {
         const wasFocused = quickTargetWindow?.peekWindow()?.isFocused(); if (forCapture) quickTargetWindow?.suspend(); else quickTargetWindow?.hide();
         if (wasFocused && process.platform === 'darwin' && !mainWindow.isVisible() && !quitting) { app.hide(); shelfWindow?.resume(); screenshotToAllWindow?.resume(); }
       },
+      translate: translation.supported() ? (marker, signal) => translation.show(marker, quickTargetStore.current().translationLanguage ?? defaultTranslationLanguage, signal) : undefined,
       activate: async (target, launch, signal, presentation, choiceId) => {
         signal.throwIfAborted();
         if (target.kind === 'application') await quickTargetPlatform.activate(target, launch, signal);
@@ -1475,6 +1483,7 @@ else {
 }
 app.on('before-quit', () => {
   quitting = true;
+  screenshotTranslation?.close();
   updates?.dispose();
   quickTargetService?.dispose(); quickTargetWindow?.destroy();
   outputQueue.dispose(); pngEncoder.dispose(); captureLoopDelay?.disable();

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { quickTargetWebsiteSchema, type QuickTargetSettingsState, type QuickTargetView } from '../../shared/quick-target';
+import { defaultTranslationLanguage, quickTargetWebsiteSchema, type QuickTargetSettingsState, type QuickTargetView } from '../../shared/quick-target';
 import { QuickTargetPreferencesStore } from '../storage/QuickTargetPreferencesStore';
 import { QuickTargetPlatform } from './QuickTargetPlatform';
 
@@ -7,7 +7,7 @@ export class QuickTargetRegistry {
   private icons = new Map<string, Promise<string | undefined>>();
   private browsers = new Map<string, { at: number; value: Promise<string | undefined> }>();
   constructor(readonly store: QuickTargetPreferencesStore, readonly platform: QuickTargetPlatform, private readonly icon: (path: string) => Promise<string>,
-    private readonly artwork?: { website(url: string): string | undefined; browser(mode: 'chrome' | 'default' | 'http'): Promise<string | undefined> }) {}
+    private readonly artwork?: { website(url: string): string | undefined; browser(mode: 'chrome' | 'default' | 'http'): Promise<string | undefined> }, private readonly automaticTranslation = false) {}
   async settings(): Promise<QuickTargetSettingsState> {
     const value = this.store.current();
     const targets = await Promise.all(value.targets.map(async target => {
@@ -42,7 +42,8 @@ export class QuickTargetRegistry {
     }));
     const paths = new Set(value.targets.flatMap(target => target.kind === 'application' ? [target.path] : []));
     for (const path of this.icons.keys()) if (!paths.has(path)) this.icons.delete(path);
-    return { enabled: value.enabled, durationMs: value.durationMs, launchApplications: value.launchApplications, targets, applicationSupported: this.platform.supported(), warning: this.store.available() ? '' : '快速切换配置损坏或版本不受支持，原文件已保留；功能已禁用' };
+    return { enabled: value.enabled, durationMs: value.durationMs, launchApplications: value.launchApplications, targets, applicationSupported: this.platform.supported(), automaticTranslation: this.automaticTranslation,
+      translationLanguage: value.translationLanguage ?? defaultTranslationLanguage, warning: this.store.available() ? '' : '快速切换配置损坏或版本不受支持，原文件已保留；功能已禁用' };
   }
   async addApplication(path: string) {
     const info = await this.platform.describe(path);

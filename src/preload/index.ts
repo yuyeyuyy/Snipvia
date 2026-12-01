@@ -50,6 +50,7 @@ const api: SnipviaAPI = {
     remove: id => ipcRenderer.invoke('quick-target:remove', id),
     current: () => ipcRenderer.invoke('quick-target:current'),
     activate: value => ipcRenderer.invoke('quick-target:activate', value),
+    translate: value => ipcRenderer.invoke('quick-target:translate', value),
     rendered: value => ipcRenderer.invoke('quick-target:rendered', value),
     interaction: value => ipcRenderer.invoke('quick-target:interaction', value),
     dismiss: value => ipcRenderer.invoke('quick-target:dismiss', value),

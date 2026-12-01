@@ -30,8 +30,8 @@ export class QuickTargetWindow {
   markReady() { this.ready = !!this.peekWindow(); }
   present(state: QuickTargetState, area: QuickTargetArea) {
     const window = this.peekWindow(); if (!window || !this.ready) return;
-    this.hide(); this.area = area; this.targetCount = state.targets.length; this.presentation = state.presentationId; this.pending = true;
-    window.setBounds(quickTargetBounds(area, state.targets.length)); this.update(state);
+    this.hide(); this.area = area; this.targetCount = state.targets.length + Number(!!state.canTranslate); this.presentation = state.presentationId; this.pending = true;
+    window.setBounds(quickTargetBounds(area, this.targetCount)); this.update(state);
     this.timer = setTimeout(() => { if (this.pending) this.failed(); }, 1500);
   }
   rendered(presentation: number) {
